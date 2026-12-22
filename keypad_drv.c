@@ -199,15 +199,25 @@ static ssize_t keypad_read(struct file *filp, char __user *ubuf,
         return 1;
     }
 
-    ret = wait_event_interruptible(key_wq, ring_cnt > 0);
-    if (ret)
-        return -ERESTARTSYS;
+    /*
+     * wait_event 的唤醒与取数据之间没有锁，可能被另一个读者抢先取空；
+     * 所以拿到锁后必须再检查一次 ring_cnt，空了就回去继续等。
+     */
+    for (;;) {
+        ret = wait_event_interruptible(key_wq, ring_cnt > 0);
+        if (ret)
+            return -ERESTARTSYS;
 
-    spin_lock_irqsave(&keypad_lock, flags);
-    k = ring_buf[ring_r];
-    ring_r = (ring_r + 1) % RING_SIZE;
-    ring_cnt--;
-    spin_unlock_irqrestore(&keypad_lock, flags);
+        spin_lock_irqsave(&keypad_lock, flags);
+        if (ring_cnt > 0) {
+            k = ring_buf[ring_r];
+            ring_r = (ring_r + 1) % RING_SIZE;
+            ring_cnt--;
+            spin_unlock_irqrestore(&keypad_lock, flags);
+            break;
+        }
+        spin_unlock_irqrestore(&keypad_lock, flags);
+    }
 
     if (copy_to_user(ubuf, &k, 1))
         return -EFAULT;
