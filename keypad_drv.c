@@ -156,15 +156,19 @@ static void keypad_timer_func(unsigned long data)
         cand_cnt = 0;
     }
 
-    if (cand_cnt >= 3 && cand_key != last_key) {
-        last_key = cand_key;
-        if (cand_key) {
+    if (cand_key) {
+        /* 连续 3 次一致（≈30ms）且和上次按下的键不同 → 上报一次 */
+        if (cand_cnt >= 3 && cand_key != last_key) {
+            last_key = cand_key;
             ring_buf[ring_w] = cand_key;
             ring_w = (ring_w + 1) % RING_SIZE;
             if (ring_cnt < RING_SIZE)
                 ring_cnt++;
             new_event = 1;
         }
+    } else if (cand_cnt >= 8) {
+        /* 松手确认：连续 8 次(≈80ms)无键才允许下次触发，滤掉触点抖动 */
+        last_key = 0;
     }
     spin_unlock_irqrestore(&keypad_lock, flags);
 
